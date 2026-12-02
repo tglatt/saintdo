@@ -55,14 +55,9 @@
   if (facade && wrapper) {
     
     facade.addEventListener('click', () => {
-      const iframe = document.createElement('iframe');
-      iframe.src = 'https://geo.dailymotion.com/player.html?video=xalatbu&autoplay=1&queue-enable=false&queue-autoplay-ui=false';
-      iframe.allow = 'autoplay; fullscreen; picture-in-picture; web-share';
-      iframe.allowFullscreen = true;
-      iframe.setAttribute('frameborder', '0');
-      // Élément créé dynamiquement : le CSS scopé d'Astro ne s'applique pas, on style en inline.
-      iframe.style.cssText = 'position:absolute; inset:0; width:100%; height:100%; border:0; display:block;';
-      wrapper.replaceChildren(iframe);
+      // Le lecteur intégré de Dailymotion (geo.dailymotion.com) répond 403 et la page de la vidéo
+      // refuse l'affichage en iframe : on ouvre la vidéo sur Dailymotion dans un nouvel onglet.
+      window.open('https://dai.ly/xalatbu', '_blank', 'noopener');
     });
   }
 })();
