@@ -1,0 +1,302 @@
+---
+import { createAdminClient, fetchAll } from '../../lib/supabase';
+import { quorum, numeroAffiche, fmtDateCourte, STATUTS, type ConseilAdministration } from '../../lib/ca';
+import AdminNav from '../../components/AdminNav.astro';
+import '../../styles/theme.css';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login');
+
+const supabase = createAdminClient();
+
+type Ligne = Pick<ConseilAdministration, 'id' | 'numero' | 'date' | 'lieu' | 'statut' | 'administrateurs' | 'points' | 'agenda'>;
+
+let erreurChargement = '';
+let conseils: Ligne[] = [];
+try {
+  conseils = await fetchAll<Ligne>(() =>
+    supabase
+      .from('conseils_administration')
+      .select('id, numero, date, lieu, statut, administrateurs, points, agenda')
+      .order('numero', { ascending: false })
+      .order('id'),
+  );
+} catch (err: any) {
+  erreurChargement = err?.message ?? String(err);
+}
+
+const aujourdhui = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
+
+// Prochaine échéance : la plus proche à venir parmi les agendas de tous les CA.
+const prochaine = conseils
+  .flatMap(c => c.agenda.map(e => ({ ...e, numero: c.numero })))
+  .filter(e => e.date && e.date >= aujourdhui)
+  .sort((a, b) => a.date.localeCompare(b.date))[0];
+
+const brouillons = conseils.filter(c => c.statut === 'brouillon').length;
+---
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Conseils d'administration — Admin Saint Domingue</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+</head>
+<body>
+
+  <AdminNav activePage="ca" userEmail={user.email} />
+
+  <main>
+    <div class="container">
+
+      <header class="page-header">
+        <h1>Conseils d'administration</h1>
+        <p class="sub">Préparez l'ordre du jour, notez présences, minutes et décisions pendant la séance, puis imprimez le compte rendu au format du modèle.</p>
+      </header>
+
+      {erreurChargement && (
+        <p class="form-error">
+          Impossible de lire les CA ({erreurChargement}). Si la table n'existe pas encore, exécutez
+          <code>supabase/conseils_administration.sql</code> dans Supabase → SQL Editor.
+        </p>
+      )}
+
+      <div class="stats">
+        <div class="stat"><span class="stat-value">{conseils.length}</span><span class="stat-label">CA enregistrés</span></div>
+        <div class="stat"><span class="stat-value">{brouillons}</span><span class="stat-label">CR à approuver</span></div>
+        <div class="stat">
+          <span class="stat-value stat-value--small">{prochaine ? fmtDateCourte(prochaine.date) : '—'}</span>
+          <span class="stat-label">{prochaine ? (prochaine.libelle || 'Prochaine échéance') : 'Aucune échéance à venir'}</span>
+        </div>
+      </div>
+
+      <section class="section">
+        <div class="section-header">
+          <h2>Séances ({conseils.length})</h2>
+          <div class="section-actions">
+            <button type="button" id="ca-new" class="btn-primary" disabled={!!erreurChargement}>+ Nouveau CA</button>
+          </div>
+        </div>
+        <p id="ca-new-error" class="form-error hidden"></p>
+
+        {conseils.length > 0 ? (
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>N°</th>
+                  <th>Date</th>
+                  <th>Lieu</th>
+                  <th>Quorum</th>
+                  <th>Points</th>
+                  <th>Décisions</th>
+                  <th>CR</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {conseils.map(c => {
+                  const q = quorum(c.administrateurs);
+                  const renseigne = c.administrateurs.some(a => a.presence);
+                  const decisions = c.points.filter(p => p.decision).length;
+                  return (
+                    <tr class="row-link" data-href={`/admin/ca/${c.id}`}>
+                      <td class="bold">CA n°{numeroAffiche(c.numero)}</td>
+                      <td class="nowrap">{fmtDateCourte(c.date)}</td>
+                      <td class="muted">{c.lieu || '—'}</td>
+                      <td>
+                        {renseigne
+                          ? <span class={`badge ${q.atteint ? 'badge--ok' : 'badge--ko'}`}>{q.compte}/{q.total} · {q.atteint ? 'atteint' : 'non atteint'}</span>
+                          : <span class="muted">—</span>}
+                      </td>
+                      <td>{c.points.length}</td>
+                      <td>{decisions}</td>
+                      <td><span class={`badge ${c.statut === 'valide' ? 'badge--ok' : 'badge--wait'}`}>{STATUTS[c.statut]}</span></td>
+                      <td class="actions">
+                        <a href={`/admin/ca/${c.id}`} class="link">Modifier</a>
+                        <a href={`/admin/ca/${c.id}/cr`} class="link" target="_blank" rel="noopener">CR</a>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : !erreurChargement && (
+          <p class="empty">Aucun CA pour le moment. Créez le premier avec « Nouveau CA ».</p>
+        )}
+      </section>
+
+    </div>
+  </main>
+
+</body>
+</html>
+
+<script>
+  const btn = document.getElementById('ca-new') as HTMLButtonElement | null;
+  const errEl = document.getElementById('ca-new-error')!;
+
+  btn?.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = 'Création…';
+    errEl.classList.add('hidden');
+    try {
+      const res = await fetch('/api/admin/ca', { method: 'POST' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.id) { window.location.href = `/admin/ca/${data.id}`; return; }
+      errEl.textContent = data?.message || 'La création a échoué.';
+    } catch {
+      errEl.textContent = 'La création a échoué (réseau). Réessayez.';
+    }
+    errEl.classList.remove('hidden');
+    btn.disabled = false;
+    btn.textContent = '+ Nouveau CA';
+  });
+
+  document.querySelectorAll<HTMLTableRowElement>('tr.row-link').forEach(tr => {
+    tr.addEventListener('click', e => {
+      if ((e.target as HTMLElement).closest('a')) return;
+      window.location.href = tr.dataset.href!;
+    });
+  });
+</script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    background: var(--color-bg);
+    color: var(--color-text);
+    min-height: 100vh;
+  }
+
+  main { padding: 48px 24px; }
+  .container { max-width: 1200px; margin: 0 auto; }
+  .hidden { display: none !important; }
+
+  .page-header { margin-bottom: 32px; }
+  h1 {
+    font-family: 'Playfair Display', serif;
+    font-size: 2rem;
+    color: var(--color-primary);
+    margin-bottom: 8px;
+  }
+  .sub { color: var(--color-muted); max-width: 720px; line-height: 1.6; }
+
+  .stats { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 40px; }
+  .stat {
+    background: white;
+    border-radius: 12px;
+    padding: 18px 24px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 170px;
+  }
+  .stat-value { font-family: 'Playfair Display', serif; font-size: 1.8rem; color: var(--color-primary); line-height: 1.1; }
+  .stat-value--small { font-size: 1.4rem; }
+  .stat-label { font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-muted); }
+
+  .section { margin-bottom: 40px; }
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .section-header h2 {
+    font-family: 'Playfair Display', serif;
+    font-size: 1.3rem;
+    color: var(--color-primary);
+  }
+  .section-actions { display: flex; align-items: center; gap: 12px; }
+
+  .btn-primary {
+    padding: 9px 18px;
+    background: var(--color-primary-mid);
+    color: white;
+    border: 1.5px solid var(--color-primary-mid);
+    border-radius: 8px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--color-primary); border-color: var(--color-primary); }
+  .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .table-wrapper { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: white;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+    min-width: 760px;
+  }
+  th {
+    text-align: left;
+    padding: 12px 16px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--color-muted);
+    background: var(--color-bg);
+    border-bottom: 1px solid var(--color-border);
+  }
+  td {
+    padding: 12px 16px;
+    font-size: 0.88rem;
+    border-bottom: 1px solid var(--color-border-light);
+  }
+  tr:last-child td { border-bottom: none; }
+  .row-link { cursor: pointer; transition: background 0.15s; }
+  .row-link:hover { background: var(--color-surface); }
+  .bold { font-weight: 600; white-space: nowrap; }
+  .nowrap { white-space: nowrap; }
+  .muted { color: var(--color-muted); }
+  .actions { white-space: nowrap; text-align: right; }
+  .link { color: var(--color-primary-mid); font-weight: 600; text-decoration: none; margin-left: 12px; }
+  .link:hover { text-decoration: underline; }
+
+  .badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 99px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge--ok   { background: var(--badge-don-bg);    color: var(--badge-don-text); }
+  .badge--wait { background: var(--badge-apport-bg); color: var(--badge-apport-text); }
+  .badge--ko   { background: var(--color-error-bg);  color: var(--color-error-text); }
+
+  .empty { color: var(--color-muted); font-size: 0.9rem; padding: 24px 0; }
+  .form-error {
+    font-size: 0.85rem;
+    color: var(--color-error-text);
+    background: var(--color-error-bg);
+    border: 1px solid var(--color-error-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 16px;
+    line-height: 1.5;
+  }
+  .form-error code { font-size: 0.8rem; }
+
+  @media (max-width: 600px) {
+    .stat { flex: 1; min-width: 130px; }
+  }
+</style>

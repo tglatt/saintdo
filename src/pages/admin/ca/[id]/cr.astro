@@ -1,0 +1,260 @@
+---
+// Compte rendu imprimable, mis en page comme le modèle Saindo_CR_CA_TEMPLATE.docx.
+// « Imprimer » → « Enregistrer au format PDF » pour diffuser le CR.
+import { createAdminClient } from '../../../../lib/supabase';
+import { quorum, lignes, numeroAffiche, fmtDateCourte, fmtDateLongue, type ConseilAdministration } from '../../../../lib/ca';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login');
+
+const { id } = Astro.params;
+if (!id) return Astro.redirect('/admin/ca');
+
+const { data: ca } = await createAdminClient()
+  .from('conseils_administration')
+  .select('*')
+  .eq('id', id)
+  .maybeSingle<ConseilAdministration>();
+if (!ca) return Astro.redirect('/admin/ca');
+
+const q = quorum(ca.administrateurs);
+const titre = `CA n°${numeroAffiche(ca.numero)}`;
+const enTete = [titre, fmtDateCourte(ca.date), ca.lieu].filter(Boolean).join(' | ');
+const points = ca.points.map((p, i) => ({
+  ...p,
+  libelle: `${i + 1}] ${p.titre}`,
+  questionsListe: lignes(p.questions),
+  actionsListe: lignes(p.actions),
+}));
+const coche = (v: boolean) => (v ? '☒' : '☐');
+---
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Saindo — CR {titre} du {fmtDateCourte(ca.date)}</title>
+</head>
+<body>
+
+  <div class="toolbar">
+    <a href={`/admin/ca/${ca.id}`}>← Modifier ce CA</a>
+    <button type="button" id="print">Imprimer / PDF</button>
+  </div>
+
+  <article class="page">
+
+    <header class="doc-header">
+      <h1>Conseil d'administration</h1>
+      <p class="org">@Saindo</p>
+      <p class="meta">{enTete}</p>
+      {ca.statut === 'brouillon' && <p class="draft">Projet de compte rendu — à approuver au prochain CA</p>}
+    </header>
+
+    <table class="layout">
+      <tr>
+        <td class="layout-left">
+          <table class="presences">
+            <thead>
+              <tr><th>Prénom / Rôle</th><th>Présence</th><th>Excuse</th><th>Pouvoir à</th></tr>
+            </thead>
+            <tbody>
+              {ca.administrateurs.map(a => (
+                <tr>
+                  <td>{a.nom}{a.role && <span> / {a.role}</span>}</td>
+                  <td class="center">{coche(a.presence === 'present')}</td>
+                  <td class="center">{coche(a.presence === 'excuse')}</td>
+                  <td>{a.presence === 'pouvoir' ? a.pouvoir_a : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </td>
+        <td class="layout-right">
+          <h3>Quorum</h3>
+          <p>{q.compte} présent{q.compte > 1 ? 's' : ''} ou représenté{q.compte > 1 ? 's' : ''} sur {q.total} administrateur{q.total > 1 ? 's' : ''}. Quorum atteint : <strong>{q.atteint ? 'oui' : 'non'}</strong></p>
+
+          {ca.invites_permanents.length > 0 && <>
+            <h3>Invitées permanentes</h3>
+            <ul>{ca.invites_permanents.map(n => <li>{n}</li>)}</ul>
+          </>}
+
+          {ca.autres_invites.length > 0 && <>
+            <h3>Autres invités</h3>
+            <ul>{ca.autres_invites.map(i => <li>{i.nom}{i.objet && ` / ${i.objet}`}</li>)}</ul>
+          </>}
+
+          {ca.diffusion.length > 0 && <>
+            <h3>Diffusion</h3>
+            <ul>{ca.diffusion.map(d => <li>{d}</li>)}</ul>
+          </>}
+        </td>
+      </tr>
+    </table>
+
+    <h2>Ordre du jour</h2>
+    {points.length > 0
+      ? <ul class="odj">{points.map(p => <li>{p.libelle}</li>)}</ul>
+      : <p class="muted">Aucun point.</p>}
+
+    <h2>Relevé de décisions</h2>
+    <table class="decisions">
+      <thead>
+        <tr><th>Point</th><th>Décision</th><th>Qui le fait</th></tr>
+      </thead>
+      <tbody>
+        {points.map(p => (
+          <tr>
+            <td class="point-cell">{p.libelle}</td>
+            <td>
+              {p.decision && <p class="pre">{p.decision}</p>}
+              {p.questionsListe.map(l => <p class="question">{l}</p>)}
+              {p.actionsListe.map(l => <p><span class="action">{l}</span></p>)}
+            </td>
+            <td>{p.qui}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <p class="legend">Légende : <span class="question">question</span> / <span class="action">action urgente</span></p>
+
+    {ca.agenda.length > 0 && <>
+      <h2>Agenda</h2>
+      <ul class="agenda">
+        {ca.agenda.map(e => (
+          <li>{[fmtDateLongue(e.date), e.lieu].filter(Boolean).join(' ')}{e.libelle && ` : ${e.libelle}`}</li>
+        ))}
+      </ul>
+    </>}
+
+    <h2>Minutes</h2>
+    {points.map(p => (
+      <section class="minute">
+        <h3 class="minute-title">{p.libelle}</h3>
+        {p.contexte && <p class="pre">{p.contexte}</p>}
+        {p.questionsListe.map(l => <p class="question">{l}</p>)}
+        {p.actionsListe.map(l => <p><span class="action">{l}</span></p>)}
+        {p.decision && <p><span class="gras">Décision : </span><span class="pre">{p.decision}</span></p>}
+      </section>
+    ))}
+
+  </article>
+
+</body>
+</html>
+
+<script>
+  document.getElementById('print')!.addEventListener('click', () => window.print());
+</script>
+
+<style>
+  /* Couleurs et styles de caractères repris du modèle Word. */
+  :root {
+    --prune: #4A2846;
+    --surligne: #F7D046;
+    --trait: #C9C2CB;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: Carlito, Calibri, 'Segoe UI', system-ui, sans-serif;
+    font-size: 11pt;
+    line-height: 1.4;
+    color: #1C1C1E;
+    background: #EEECEF;
+  }
+
+  .toolbar {
+    max-width: 210mm;
+    margin: 24px auto 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: system-ui, sans-serif;
+    font-size: 0.9rem;
+  }
+  .toolbar a { color: var(--prune); text-decoration: none; }
+  .toolbar a:hover { text-decoration: underline; }
+  .toolbar button {
+    padding: 8px 18px;
+    border: none;
+    border-radius: 8px;
+    background: var(--prune);
+    color: white;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+  }
+
+  .page {
+    max-width: 210mm;
+    margin: 0 auto 48px;
+    padding: 20mm 18mm;
+    background: white;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+  }
+
+  .doc-header { margin-bottom: 18px; }
+  h1 { font-family: 'Liberation Serif', 'Times New Roman', serif; font-size: 22pt; color: var(--prune); }
+  .org { color: var(--prune); font-weight: 600; }
+  .meta { margin-top: 4px; font-size: 12pt; }
+  .draft { margin-top: 6px; font-size: 9.5pt; font-style: italic; color: #8A5A00; }
+
+  h2 {
+    font-family: 'Liberation Serif', 'Times New Roman', serif;
+    font-size: 15pt;
+    color: var(--prune);
+    margin: 22px 0 8px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--trait);
+  }
+  h3 { font-size: 10.5pt; color: var(--prune); margin: 10px 0 3px; }
+
+  table { border-collapse: collapse; width: 100%; }
+  .layout td { vertical-align: top; }
+  .layout-left { width: 62%; padding-right: 14px; }
+  .layout-right { border-left: 1px solid var(--trait); padding-left: 14px; font-size: 10pt; }
+  .layout-right h3:first-child { margin-top: 0; }
+  .layout-right ul { list-style: none; }
+  .layout-right li::before { content: '- '; }
+
+  .presences th, .presences td, .decisions th, .decisions td {
+    border: 1px solid var(--trait);
+    padding: 4px 6px;
+    text-align: left;
+    vertical-align: top;
+    font-size: 10pt;
+  }
+  .presences th, .decisions th { background: #F3EFF3; color: var(--prune); font-weight: 700; }
+  .center { text-align: center !important; font-size: 12pt !important; }
+
+  .odj { list-style: none; }
+  .odj li { padding: 1px 0; }
+
+  .decisions td p + p { margin-top: 3px; }
+  .point-cell { width: 30%; font-weight: 600; }
+  .decisions td:last-child { width: 16%; }
+
+  .legend { margin-top: 6px; font-size: 9.5pt; }
+  .agenda { padding-left: 18px; }
+
+  .minute { margin-bottom: 12px; break-inside: avoid-page; }
+  .minute-title { font-size: 11.5pt; margin: 12px 0 4px; }
+  .minute p { margin-bottom: 5px; }
+
+  .pre { white-space: pre-line; }
+  .question { font-weight: 700; font-style: italic; color: var(--prune); }
+  .action { background: var(--surligne); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .gras { font-weight: 700; color: var(--prune); }
+  .muted { color: #777; }
+
+  @page { size: A4; margin: 16mm 15mm; }
+  @media print {
+    body { background: white; }
+    .toolbar { display: none; }
+    .page { box-shadow: none; padding: 0; max-width: none; margin: 0; }
+    .presences th, .decisions th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    h2 { break-after: avoid; }
+  }
+</style>

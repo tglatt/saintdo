@@ -1,0 +1,725 @@
+---
+import { createAdminClient } from '../../../lib/supabase';
+import { numeroAffiche, STATUTS, type ConseilAdministration } from '../../../lib/ca';
+import AdminNav from '../../../components/AdminNav.astro';
+import '../../../styles/theme.css';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login');
+
+const { id } = Astro.params;
+if (!id) return Astro.redirect('/admin/ca');
+
+const { data: ca } = await createAdminClient()
+  .from('conseils_administration')
+  .select('*')
+  .eq('id', id)
+  .maybeSingle<ConseilAdministration>();
+if (!ca) return Astro.redirect('/admin/ca');
+
+// L'éditeur est rendu côté navigateur à partir de cet état initial.
+const etat = {
+  id: ca.id,
+  numero: ca.numero,
+  date: ca.date,
+  lieu: ca.lieu,
+  statut: ca.statut,
+  administrateurs: ca.administrateurs,
+  invites_permanents: ca.invites_permanents,
+  autres_invites: ca.autres_invites,
+  diffusion: ca.diffusion,
+  points: ca.points,
+  agenda: ca.agenda,
+};
+const etatJson = JSON.stringify(etat).replace(/</g, '\\u003c');
+---
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CA n°{numeroAffiche(ca.numero)} — Admin Saint Domingue</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+</head>
+<body>
+
+  <AdminNav activePage="ca" userEmail={user.email} />
+
+  <script type="application/json" id="ca-data" set:html={etatJson}></script>
+
+  <main>
+    <div class="container">
+
+      <a href="/admin/ca" class="back-link">← Retour aux CA</a>
+
+      <div class="header">
+        <h1 id="page-title">CA n°{numeroAffiche(ca.numero)}</h1>
+        <div class="header-actions">
+          <a href={`/admin/ca/${ca.id}/cr`} target="_blank" rel="noopener" class="btn-secondary" id="cr-link">Voir le compte rendu</a>
+          <button type="button" class="btn-danger" id="delete-btn">Supprimer</button>
+        </div>
+      </div>
+
+      <!-- SÉANCE -->
+      <section class="card">
+        <h2>Séance</h2>
+        <div class="grid grid--4">
+          <label class="field">
+            <span>Numéro</span>
+            <input type="number" min="1" step="1" id="f-numero" />
+          </label>
+          <label class="field">
+            <span>Date</span>
+            <input type="date" id="f-date" />
+          </label>
+          <label class="field">
+            <span>Lieu ou visio</span>
+            <input type="text" id="f-lieu" placeholder="Saint-Domingue, visio…" />
+          </label>
+          <label class="field">
+            <span>Compte rendu</span>
+            <select id="f-statut">
+              {Object.entries(STATUTS).map(([v, l]) => <option value={v}>{l}</option>)}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <!-- PRÉSENCES -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Administrateurs et quorum</h2>
+          <p id="quorum" class="quorum"></p>
+        </div>
+        <div class="table-wrapper">
+          <table class="admins">
+            <thead>
+              <tr><th>Prénom Nom</th><th>Rôle</th><th>Présence</th><th>Pouvoir à</th><th></th></tr>
+            </thead>
+            <tbody id="admins"></tbody>
+          </table>
+        </div>
+        <button type="button" class="btn-add" id="add-admin">+ Ajouter un administrateur</button>
+      </section>
+
+      <!-- INVITÉS / DIFFUSION -->
+      <section class="card">
+        <h2>Invités et diffusion</h2>
+        <div class="grid grid--3 grid--top">
+          <div>
+            <h3>Invitées permanentes</h3>
+            <div id="permanents" class="stack"></div>
+            <button type="button" class="btn-add" id="add-permanent">+ Ajouter</button>
+          </div>
+          <div>
+            <h3>Autres invités</h3>
+            <div id="invites" class="stack"></div>
+            <button type="button" class="btn-add" id="add-invite">+ Ajouter</button>
+          </div>
+          <div>
+            <h3>Diffusion</h3>
+            <div id="diffusion" class="stack"></div>
+            <button type="button" class="btn-add" id="add-diffusion">+ Ajouter</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ORDRE DU JOUR -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Ordre du jour et minutes</h2>
+          <p class="hint">Chaque point alimente le relevé de décisions et les minutes du compte rendu.</p>
+        </div>
+        <div id="points"></div>
+        <button type="button" class="btn-add" id="add-point">+ Ajouter un point</button>
+      </section>
+
+      <!-- AGENDA -->
+      <section class="card">
+        <h2>Agenda</h2>
+        <div id="agenda" class="stack"></div>
+        <button type="button" class="btn-add" id="add-echeance">+ Ajouter une échéance</button>
+      </section>
+
+    </div>
+  </main>
+
+  <div class="savebar">
+    <div class="savebar-inner">
+      <span id="save-status" class="save-status">Tout est enregistré</span>
+      <span id="save-error" class="save-error hidden"></span>
+      <button type="button" id="save-btn" class="btn-primary">Enregistrer</button>
+    </div>
+  </div>
+
+  <!-- MODAL SUPPRESSION -->
+  <div id="delete-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="delete-title">Supprimer ce CA ?</h2>
+        <button type="button" class="modal-close" data-modal-close aria-label="Fermer">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Le CA n°{numeroAffiche(ca.numero)} et tout son contenu (présences, minutes, décisions) seront définitivement supprimés.</p>
+        <p id="delete-error" class="form-error hidden"></p>
+        <div class="form-actions">
+          <button type="button" data-modal-close>Annuler</button>
+          <button type="button" id="delete-confirm" class="btn-action-danger">Supprimer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>
+
+<script>
+  type Presence = '' | 'present' | 'excuse' | 'pouvoir';
+  type Admin = { nom: string; role: string; presence: Presence; pouvoir_a: string };
+  type Point = { titre: string; contexte: string; questions: string; actions: string; decision: string; qui: string };
+
+  const state = JSON.parse(document.getElementById('ca-data')!.textContent!);
+  const caId: string = state.id;
+
+  // ---------------------------------------------------------------- utilitaires
+
+  function el<K extends keyof HTMLElementTagNameMap>(
+    tag: K, attrs: Record<string, any> = {}, ...children: (Node | string | null | false)[]
+  ): HTMLElementTagNameMap[K] {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') node.className = v;
+      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else if (k in node) (node as any)[k] = v;
+      else node.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of children) if (c) node.append(c);
+    return node;
+  }
+
+  // Champ lié à obj[key] : toute saisie met à jour l'état et le marque modifié.
+  function bind(tag: 'input' | 'textarea', obj: any, key: string, attrs: Record<string, any> = {}, onChange?: () => void) {
+    const node = el(tag as any, { ...attrs, value: obj[key] ?? '' }) as HTMLInputElement | HTMLTextAreaElement;
+    node.addEventListener('input', () => { obj[key] = node.value; markDirty(); });
+    if (onChange) node.addEventListener('change', onChange);
+    if (tag === 'textarea') autoGrow(node as HTMLTextAreaElement);
+    return node;
+  }
+
+  function autoGrow(t: HTMLTextAreaElement) {
+    const fit = () => { t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px`; };
+    t.addEventListener('input', fit);
+    requestAnimationFrame(fit);
+  }
+
+  function iconBtn(label: string, title: string, onclick: () => void, extra = '') {
+    return el('button', { type: 'button', class: `icon-btn ${extra}`, title, 'aria-label': title, onclick }, label);
+  }
+
+  function move<T>(arr: T[], i: number, delta: number) {
+    const j = i + delta;
+    if (j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+
+  // ---------------------------------------------------------------- séance
+
+  const fNumero = document.getElementById('f-numero') as HTMLInputElement;
+  const fDate   = document.getElementById('f-date') as HTMLInputElement;
+  const fLieu   = document.getElementById('f-lieu') as HTMLInputElement;
+  const fStatut = document.getElementById('f-statut') as HTMLSelectElement;
+  fNumero.value = String(state.numero);
+  fDate.value   = state.date;
+  fLieu.value   = state.lieu;
+  fStatut.value = state.statut;
+  fNumero.addEventListener('input', () => { state.numero = Number(fNumero.value); markDirty(); });
+  fDate.addEventListener('input',   () => { state.date = fDate.value; markDirty(); });
+  fLieu.addEventListener('input',   () => { state.lieu = fLieu.value; markDirty(); });
+  fStatut.addEventListener('change', () => { state.statut = fStatut.value; markDirty(); });
+
+  // ---------------------------------------------------------------- présences
+
+  const PRESENCES: [Presence, string][] = [['', '—'], ['present', 'Présent'], ['excuse', 'Excusé'], ['pouvoir', 'Pouvoir']];
+  const adminsEl = document.getElementById('admins')!;
+  const quorumEl = document.getElementById('quorum')!;
+
+  function renderQuorum() {
+    const admins: Admin[] = state.administrateurs;
+    const presents = new Set(admins.filter(a => a.presence === 'present').map(a => a.nom.trim()));
+    const representes = admins.filter(a => a.presence === 'pouvoir' && presents.has(a.pouvoir_a.trim())).length;
+    const total = admins.filter(a => a.nom.trim()).length;
+    const compte = presents.size + representes;
+    const requis = Math.floor(total / 2) + 1;
+    const atteint = total > 0 && compte >= requis;
+    quorumEl.textContent = `${compte} présent${compte > 1 ? 's' : ''} ou représenté${compte > 1 ? 's' : ''} sur ${total} administrateur${total > 1 ? 's' : ''} · quorum ${atteint ? 'atteint' : `non atteint (${requis} requis)`}`;
+    quorumEl.className = `quorum ${atteint ? 'quorum--ok' : 'quorum--ko'}`;
+  }
+
+  // Cellules « Pouvoir à », reconstruites seules quand un nom ou une présence change,
+  // pour ne pas faire perdre le focus aux champs en cours de saisie.
+  let pouvoirCells: HTMLTableCellElement[] = [];
+
+  function refreshPouvoirs() {
+    const admins: Admin[] = state.administrateurs;
+    admins.forEach((a, i) => {
+      const cell = pouvoirCells[i];
+      if (!cell) return;
+      if (a.presence !== 'pouvoir') { cell.replaceChildren(el('span', { class: 'muted' }, '—')); return; }
+      const autres = admins.filter((b, j) => j !== i && b.nom.trim());
+      const select = el('select', {
+        'aria-label': `Pouvoir donné par ${a.nom || 'cet administrateur'}`,
+        onchange: () => { a.pouvoir_a = select.value; markDirty(); },
+      },
+        el('option', { value: '' }, 'Choisir…'),
+        ...autres.map(b => el('option', { value: b.nom, selected: a.pouvoir_a === b.nom }, b.nom)));
+      cell.replaceChildren(select);
+    });
+    renderQuorum();
+  }
+
+  function renderAdmins() {
+    const admins: Admin[] = state.administrateurs;
+    pouvoirCells = [];
+    adminsEl.replaceChildren(...admins.map((a, i) => {
+      const presence = el('select', {
+        'aria-label': 'Présence',
+        onchange: () => {
+          a.presence = presence.value as Presence;
+          if (a.presence !== 'pouvoir') a.pouvoir_a = '';
+          markDirty(); refreshPouvoirs();
+        },
+      }, ...PRESENCES.map(([v, l]) => el('option', { value: v, selected: a.presence === v }, l)));
+
+      // Renommer un administrateur met à jour les pouvoirs qui le désignent.
+      let ancienNom = a.nom;
+      const nom = bind('input', a, 'nom', { type: 'text', placeholder: 'Prénom Nom' }, () => {
+        admins.forEach(b => { if (b.pouvoir_a && b.pouvoir_a === ancienNom) b.pouvoir_a = a.nom; });
+        ancienNom = a.nom;
+        refreshPouvoirs();
+      });
+
+      const cell = el('td', {});
+      pouvoirCells.push(cell);
+
+      return el('tr', {},
+        el('td', {}, nom),
+        el('td', {}, bind('input', a, 'role', { type: 'text', placeholder: 'président, trésorier…' })),
+        el('td', {}, presence),
+        cell,
+        el('td', { class: 'row-actions' }, iconBtn('✕', 'Retirer', () => { admins.splice(i, 1); markDirty(); renderAdmins(); }, 'icon-btn--danger')),
+      );
+    }));
+    refreshPouvoirs();
+  }
+
+  document.getElementById('add-admin')!.addEventListener('click', () => {
+    state.administrateurs.push({ nom: '', role: '', presence: '', pouvoir_a: '' });
+    markDirty(); renderAdmins();
+    (adminsEl.lastElementChild?.querySelector('input') as HTMLInputElement)?.focus();
+  });
+
+  // ---------------------------------------------------------------- listes simples
+
+  function renderStringList(containerId: string, key: string, placeholder: string) {
+    const container = document.getElementById(containerId)!;
+    const arr: string[] = state[key];
+    const wrap = arr.map((_, i) => ({ get v() { return arr[i]; }, set v(x: string) { arr[i] = x; } }));
+    container.replaceChildren(...wrap.map((w, i) => el('div', { class: 'row' },
+      bind('input', w, 'v', { type: 'text', placeholder }),
+      iconBtn('✕', 'Retirer', () => { arr.splice(i, 1); markDirty(); renderStringList(containerId, key, placeholder); }, 'icon-btn--danger'),
+    )));
+  }
+
+  function addString(btnId: string, containerId: string, key: string, placeholder: string) {
+    document.getElementById(btnId)!.addEventListener('click', () => {
+      state[key].push('');
+      markDirty(); renderStringList(containerId, key, placeholder);
+      (document.getElementById(containerId)!.lastElementChild?.querySelector('input') as HTMLInputElement)?.focus();
+    });
+  }
+
+  addString('add-permanent', 'permanents', 'invites_permanents', 'Prénom Nom');
+  addString('add-diffusion', 'diffusion', 'diffusion', 'CA, copil, GT…');
+
+  const invitesEl = document.getElementById('invites')!;
+  function renderInvites() {
+    const arr = state.autres_invites as { nom: string; objet: string }[];
+    invitesEl.replaceChildren(...arr.map((inv, i) => el('div', { class: 'row' },
+      bind('input', inv, 'nom', { type: 'text', placeholder: 'Prénom Nom' }),
+      bind('input', inv, 'objet', { type: 'text', placeholder: 'Objet' }),
+      iconBtn('✕', 'Retirer', () => { arr.splice(i, 1); markDirty(); renderInvites(); }, 'icon-btn--danger'),
+    )));
+  }
+  document.getElementById('add-invite')!.addEventListener('click', () => {
+    state.autres_invites.push({ nom: '', objet: '' });
+    markDirty(); renderInvites();
+    (invitesEl.lastElementChild?.querySelector('input') as HTMLInputElement)?.focus();
+  });
+
+  // ---------------------------------------------------------------- points
+
+  const pointsEl = document.getElementById('points')!;
+
+  function renderPoints() {
+    const points: Point[] = state.points;
+    pointsEl.replaceChildren(...points.map((p, i) => {
+      const field = (label: string, node: HTMLElement, cls = '') =>
+        el('label', { class: `field ${cls}` }, el('span', {}, label), node);
+
+      return el('article', { class: 'point' },
+        el('div', { class: 'point-head' },
+          el('span', { class: 'point-num' }, `${i + 1}]`),
+          bind('input', p, 'titre', { type: 'text', class: 'point-title', placeholder: 'Titre du point', 'aria-label': `Titre du point ${i + 1}` }),
+          iconBtn('↑', 'Monter', () => { move(points, i, -1); markDirty(); renderPoints(); }),
+          iconBtn('↓', 'Descendre', () => { move(points, i, 1); markDirty(); renderPoints(); }),
+          iconBtn('✕', 'Supprimer le point', () => {
+            const vide = !p.contexte && !p.questions && !p.actions && !p.decision;
+            if (!vide && !window.confirm(`Supprimer le point « ${p.titre || i + 1} » et ses minutes ?`)) return;
+            points.splice(i, 1); markDirty(); renderPoints();
+          }, 'icon-btn--danger'),
+        ),
+        field('Contexte, éléments présentés, documents de séance', bind('textarea', p, 'contexte', { rows: 3 })),
+        el('div', { class: 'grid grid--2' },
+          field('Questions ouvertes (une par ligne)', bind('textarea', p, 'questions', { rows: 2, class: 'ta-question' })),
+          field('Actions urgentes : qui, quoi, quand (une par ligne)', bind('textarea', p, 'actions', { rows: 2, class: 'ta-action' })),
+        ),
+        el('div', { class: 'grid grid--decision' },
+          field('Décision (formulation exacte, ou « point reporté »)', bind('textarea', p, 'decision', { rows: 2 })),
+          field('Qui le fait', bind('input', p, 'qui', { type: 'text', placeholder: 'Prénom' })),
+        ),
+      );
+    }));
+  }
+
+  document.getElementById('add-point')!.addEventListener('click', () => {
+    // Un nouveau point s'insère avant « Divers » s'il est en dernière position.
+    const points: Point[] = state.points;
+    const vide: Point = { titre: '', contexte: '', questions: '', actions: '', decision: '', qui: '' };
+    const dernier = points[points.length - 1];
+    const idx = dernier && dernier.titre.trim().toLowerCase() === 'divers' ? points.length - 1 : points.length;
+    points.splice(idx, 0, vide);
+    markDirty(); renderPoints();
+    (pointsEl.children[idx]?.querySelector('.point-title') as HTMLInputElement)?.focus();
+  });
+
+  // ---------------------------------------------------------------- agenda
+
+  const agendaEl = document.getElementById('agenda')!;
+  function renderAgenda() {
+    const arr = state.agenda as { date: string; lieu: string; libelle: string }[];
+    agendaEl.replaceChildren(...arr.map((e, i) => el('div', { class: 'row row--agenda' },
+      bind('input', e, 'date', { type: 'date', 'aria-label': 'Date' }),
+      bind('input', e, 'lieu', { type: 'text', placeholder: 'Lieu' }),
+      bind('input', e, 'libelle', { type: 'text', placeholder: 'Prochain CA, AG, échéance…' }),
+      iconBtn('✕', 'Retirer', () => { arr.splice(i, 1); markDirty(); renderAgenda(); }, 'icon-btn--danger'),
+    )));
+  }
+  document.getElementById('add-echeance')!.addEventListener('click', () => {
+    const premier = state.agenda.length === 0;
+    state.agenda.push({ date: '', lieu: '', libelle: premier ? 'Prochain CA' : '' });
+    markDirty(); renderAgenda();
+    (agendaEl.lastElementChild?.querySelector('input') as HTMLInputElement)?.focus();
+  });
+
+  // ---------------------------------------------------------------- enregistrement
+
+  const saveBtn    = document.getElementById('save-btn') as HTMLButtonElement;
+  const saveStatus = document.getElementById('save-status')!;
+  const saveError  = document.getElementById('save-error')!;
+  const pageTitle  = document.getElementById('page-title')!;
+  let dirty = false;
+  let saving = false;
+
+  function markDirty() {
+    renderQuorum();
+    if (dirty) return;
+    dirty = true;
+    saveStatus.textContent = 'Modifications non enregistrées';
+    saveStatus.classList.add('save-status--dirty');
+  }
+
+  async function save() {
+    if (saving) return;
+    saving = true;
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Enregistrement…';
+    saveError.classList.add('hidden');
+    try {
+      const res = await fetch(`/api/admin/ca?id=${encodeURIComponent(caId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.message || `Erreur ${res.status}`);
+      dirty = false;
+      const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      saveStatus.textContent = `Enregistré à ${heure}`;
+      saveStatus.classList.remove('save-status--dirty');
+      const num = String(state.numero).padStart(2, '0');
+      pageTitle.textContent = `CA n°${num}`;
+      document.title = `CA n°${num} — Admin Saint Domingue`;
+    } catch (err: any) {
+      saveError.textContent = err?.message || 'Échec de l\'enregistrement';
+      saveError.classList.remove('hidden');
+    } finally {
+      saving = false;
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Enregistrer';
+    }
+  }
+
+  saveBtn.addEventListener('click', save);
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  });
+  window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  // Le compte rendu lit la base : on enregistre avant de l'ouvrir.
+  document.getElementById('cr-link')!.addEventListener('click', async e => {
+    if (!dirty) return;
+    e.preventDefault();
+    const win = window.open('about:blank', '_blank');
+    await save();
+    const url = `/admin/ca/${caId}/cr`;
+    if (win) { if (dirty) win.close(); else win.location.href = url; }
+  });
+
+  // ---------------------------------------------------------------- suppression
+
+  const delOverlay = document.getElementById('delete-overlay')!;
+  const delConfirm = document.getElementById('delete-confirm') as HTMLButtonElement;
+  const delError   = document.getElementById('delete-error')!;
+  const closeDel = () => delOverlay.classList.add('hidden');
+
+  document.getElementById('delete-btn')!.addEventListener('click', () => {
+    delError.classList.add('hidden');
+    delOverlay.classList.remove('hidden');
+    delConfirm.focus();
+  });
+  delOverlay.addEventListener('click', e => { if (e.target === delOverlay) closeDel(); });
+  delOverlay.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', closeDel));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDel(); });
+
+  delConfirm.addEventListener('click', async () => {
+    delConfirm.disabled = true;
+    const res = await fetch(`/api/admin/ca?id=${encodeURIComponent(caId)}`, { method: 'DELETE' }).catch(() => null);
+    if (res && res.ok) { dirty = false; window.location.href = '/admin/ca'; return; }
+    const data = res ? await res.json().catch(() => null) : null;
+    delError.textContent = data?.message || 'La suppression a échoué.';
+    delError.classList.remove('hidden');
+    delConfirm.disabled = false;
+  });
+
+  // ---------------------------------------------------------------- premier rendu
+
+  renderAdmins();
+  renderStringList('permanents', 'invites_permanents', 'Prénom Nom');
+  renderStringList('diffusion', 'diffusion', 'CA, copil, GT…');
+  renderInvites();
+  renderPoints();
+  renderAgenda();
+</script>
+
+<style is:global>
+  /* Les éléments de l'éditeur sont créés en JS : styles globaux, préfixés par main/.savebar. */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    background: var(--color-bg);
+    color: var(--color-text);
+    min-height: 100vh;
+  }
+
+  main { padding: 40px 24px 120px; }
+  main .container { max-width: 1000px; margin: 0 auto; }
+  .hidden { display: none !important; }
+
+  main .back-link { display: inline-block; color: var(--color-muted); text-decoration: none; font-size: 0.88rem; margin-bottom: 20px; }
+  main .back-link:hover { color: var(--color-primary); }
+
+  main .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; }
+  main h1 { font-family: 'Playfair Display', serif; font-size: 2rem; color: var(--color-primary); }
+  main .header-actions { display: flex; gap: 10px; }
+
+  main .card {
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+    padding: 24px;
+    margin-bottom: 20px;
+  }
+  main .card h2 { font-family: 'Playfair Display', serif; font-size: 1.2rem; color: var(--color-primary); margin-bottom: 16px; }
+  main .card-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; }
+  main .card-header h2 { margin-bottom: 0; }
+  main h3 { font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-muted); margin-bottom: 10px; }
+  main .hint { font-size: 0.82rem; color: var(--color-muted); }
+
+  main .grid { display: grid; gap: 14px; }
+  main .grid--2 { grid-template-columns: 1fr 1fr; }
+  main .grid--3 { grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  main .grid--4 { grid-template-columns: 110px 170px 1fr 160px; }
+  main .grid--decision { grid-template-columns: 1fr 200px; }
+  main .grid--top { align-items: start; }
+
+  main .field { display: flex; flex-direction: column; gap: 6px; }
+  main .field > span { font-size: 0.78rem; font-weight: 600; color: var(--color-muted); }
+
+  main input, main select, main textarea {
+    width: 100%;
+    padding: 8px 11px;
+    border: 1.5px solid var(--color-border);
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-family: inherit;
+    background: white;
+    color: var(--color-text);
+  }
+  main textarea { resize: vertical; line-height: 1.5; min-height: 44px; overflow: hidden; }
+  main input:focus, main select:focus, main textarea:focus { outline: none; border-color: var(--color-primary-mid); }
+  main .ta-question { color: #4A2846; font-weight: 600; font-style: italic; }
+  main .ta-action { background: #FDF6D8; }
+
+  main .stack { display: flex; flex-direction: column; gap: 8px; }
+  main .row { display: flex; gap: 8px; align-items: center; }
+  main .row--agenda input[type="date"] { width: 170px; flex-shrink: 0; }
+  main .row--agenda input:nth-child(2) { width: 200px; flex-shrink: 0; }
+
+  main .table-wrapper { overflow-x: auto; }
+  main table.admins { width: 100%; border-collapse: collapse; min-width: 640px; }
+  main .admins th {
+    text-align: left; padding: 0 8px 8px 0;
+    font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-muted);
+  }
+  main .admins td { padding: 4px 8px 4px 0; }
+  main .admins td:nth-child(3) { width: 130px; }
+  main .admins td:nth-child(4) { width: 200px; }
+  main .row-actions { width: 36px; }
+  main .muted { color: var(--color-subtle); font-size: 0.9rem; padding-left: 4px; }
+
+  main .quorum { font-size: 0.85rem; font-weight: 600; padding: 4px 12px; border-radius: 99px; }
+  main .quorum--ok { background: var(--badge-don-bg); color: var(--badge-don-text); }
+  main .quorum--ko { background: var(--color-error-bg); color: var(--color-error-text); }
+
+  main .point {
+    border: 1.5px solid var(--color-border-light);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: var(--color-surface);
+  }
+  main .point-head { display: flex; align-items: center; gap: 8px; }
+  main .point-num { font-family: 'Playfair Display', serif; font-weight: 700; color: var(--color-primary); font-size: 1.1rem; min-width: 28px; }
+  main .point-title { font-weight: 600; font-size: 0.98rem; }
+
+  main .icon-btn, .savebar .icon-btn {
+    flex-shrink: 0;
+    width: 32px; height: 32px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: white;
+    color: var(--color-muted);
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  main .icon-btn:hover { background: var(--color-bg); color: var(--color-text); }
+  main .icon-btn--danger:hover { background: var(--color-error-bg); color: var(--color-error-text); border-color: var(--color-error-border); }
+
+  main .btn-add {
+    margin-top: 10px;
+    background: none;
+    border: 1.5px dashed var(--color-border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    color: var(--color-primary-mid);
+    font-weight: 600;
+    font-size: 0.85rem;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  main .btn-add:hover { border-color: var(--color-primary-mid); background: var(--color-bg); }
+
+  main .btn-secondary, main .btn-danger {
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    text-decoration: none;
+    border: 1.5px solid var(--color-border);
+    background: white;
+    color: var(--color-primary-mid);
+  }
+  main .btn-secondary:hover { background: var(--color-bg); }
+  main .btn-danger { color: var(--color-error-text); }
+  main .btn-danger:hover { background: var(--color-error-bg); border-color: var(--color-error-border); }
+
+  .savebar {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: white;
+    border-top: 1px solid var(--color-border);
+    box-shadow: 0 -4px 20px rgba(0,0,0,0.05);
+    z-index: 20;
+  }
+  .savebar-inner { max-width: 1000px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+  .save-status { font-size: 0.85rem; color: var(--color-muted); }
+  .save-status--dirty { color: var(--badge-apport-text); font-weight: 600; }
+  .save-error { font-size: 0.85rem; color: var(--color-error-text); flex: 1; }
+  .savebar .btn-primary {
+    margin-left: auto;
+    padding: 10px 22px;
+    background: var(--color-primary-mid);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .savebar .btn-primary:hover:not(:disabled) { background: var(--color-primary); }
+  .savebar .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+
+  /* Modal */
+  .modal-overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.45);
+    z-index: 100;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .modal { background: white; border-radius: 16px; width: 100%; max-width: 440px; box-shadow: 0 8px 48px rgba(0,0,0,0.18); }
+  .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 24px 28px 16px; border-bottom: 1px solid var(--color-border-light); }
+  .modal-header h2 { font-family: 'Playfair Display', serif; font-size: 1.25rem; color: var(--color-primary); }
+  .modal-close { background: none; border: none; font-size: 1.1rem; color: var(--color-subtle); cursor: pointer; padding: 4px 8px; }
+  .modal-body { padding: 20px 28px 24px; }
+  .modal-desc { font-size: 0.9rem; line-height: 1.6; margin-bottom: 20px; }
+  .form-error {
+    font-size: 0.85rem; color: var(--color-error-text);
+    background: var(--color-error-bg); border: 1px solid var(--color-error-border);
+    border-radius: 8px; padding: 10px 12px; margin-bottom: 16px;
+  }
+  .form-actions { display: flex; gap: 12px; justify-content: flex-end; }
+  .form-actions button {
+    padding: 10px 20px; border-radius: 8px; font-size: 0.9rem; font-weight: 600;
+    cursor: pointer; border: none; font-family: inherit;
+    background: var(--color-bg); color: var(--color-muted);
+  }
+  .form-actions .btn-action-danger { background: var(--color-error); color: white; }
+  .form-actions .btn-action-danger:disabled { opacity: 0.6; }
+
+  @media (max-width: 760px) {
+    main .grid--2, main .grid--3, main .grid--4, main .grid--decision { grid-template-columns: 1fr; }
+    main .row--agenda { flex-wrap: wrap; }
+    main .row--agenda input { width: 100% !important; }
+  }
+</style>

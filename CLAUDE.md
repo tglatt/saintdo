@@ -68,6 +68,12 @@ Les pages `.astro` font leurs requêtes Supabase directement dans le frontmatter
 
 **`newsletter_inscriptions`** — une ligne par adresse inscrite à la newsletter (`email` unique) ; `brevo_exported_at` reste vide tant que l'adresse n'a pas été envoyée à Brevo. Script de création : `supabase/newsletter_inscriptions.sql`.
 
+**`conseils_administration`** — un enregistrement par conseil d'administration (`numero` unique). Présences, invités, diffusion, ordre du jour (points avec minutes, questions, actions, décision) et agenda sont stockés en JSONB ; le format est décrit en tête de `supabase/conseils_administration.sql` et typé dans `src/lib/ca.ts`.
+
+### Conseils d'administration
+
+La page `/admin/ca` liste les CA et en crée un nouveau (numéro suivant, composition et diffusion reprises du CA précédent). `/admin/ca/[id]` est l'éditeur (rendu côté navigateur, enregistré par `PUT /api/admin/ca`) ; `/admin/ca/[id]/cr` affiche le compte rendu mis en page comme le modèle Word (`Saindo_CR_CA_TEMPLATE.docx`), à imprimer en PDF. Le relevé de décisions et les minutes sont générés à partir des points de l'ordre du jour. Le quorum compte les administrateurs présents et ceux qui ont donné pouvoir à un présent, à la majorité absolue.
+
 ### Newsletter
 
 `POST /api/newsletter` enregistre l'adresse dans `newsletter_inscriptions` (une adresse déjà inscrite est ignorée). Une fois par jour, Vercel Cron appelle `GET /api/cron/export-newsletter` (Bearer `CRON_SECRET`) : `src/lib/export-newsletter-brevo.ts` envoie à Brevo les lignes non encore exportées, les ajoute à la liste `BREVO_LIST_ID`, puis renseigne `brevo_exported_at`. Une ligne en échec est retentée au passage suivant.
