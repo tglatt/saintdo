@@ -1,9 +1,10 @@
 import { createAdminClient, fetchAll } from './supabase';
+import { inscrireMembresNewsletter } from './newsletter-membres';
 
 // Export quotidien des inscriptions newsletter vers Brevo.
 //
 // La table `newsletter_inscriptions` est la source de vérité : chaque inscription y est
-// enregistrée par POST /api/newsletter. Une ligne dont `brevo_exported_at` est vide n'a
+// enregistrée par POST /api/newsletter, et chaque membre y est ajouté (newsletter-membres.ts). Une ligne dont `brevo_exported_at` est vide n'a
 // pas encore été envoyée à Brevo. L'export crée (ou met à jour) le contact dans Brevo,
 // l'ajoute à la liste BREVO_LIST_ID, puis date la ligne. En cas d'échec la ligne reste
 // à exporter et sera retentée au passage suivant.
@@ -71,6 +72,11 @@ export async function exportNewsletterToBrevo(): Promise<ExportNewsletterResult>
   }
 
   const supabase = createAdminClient();
+
+  // Rattrape les membres créés depuis la dernière synchronisation (saisie manuelle dans l'admin).
+  const { error: erreurMembres } = await inscrireMembresNewsletter(supabase);
+  if (erreurMembres) console.error('[export-newsletter] inscription des membres :', erreurMembres);
+
   const enAttente = await fetchAll<Inscription>(() =>
     supabase
       .from('newsletter_inscriptions')

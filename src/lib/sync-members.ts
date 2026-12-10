@@ -1,4 +1,5 @@
 import { createAdminClient, fetchAll } from './supabase';
+import { inscrireMembresNewsletter } from './newsletter-membres';
 
 const API_BASE = 'https://api.helloasso.com/v5';
 const ORG = 'le-saint-domingue';
@@ -226,6 +227,10 @@ export async function syncMembers(): Promise<{ ok: boolean; message: string }> {
       console.error('[sync-members] upsert transactions:', txError);
       return finalize(false, `Erreur transactions: ${txError.message}`, membresRows.length);
     }
+
+    // Les membres sont inscrits à la newsletter ; un échec ici ne fait pas échouer la synchronisation.
+    const { error: newsletterError } = await inscrireMembresNewsletter(supabase);
+    if (newsletterError) console.error('[sync-members] inscription newsletter:', newsletterError);
 
     const message = `${membresRows.length} membres, ${txRows.length} transactions`;
     return finalize(true, message, membresRows.length, txRows.length);

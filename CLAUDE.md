@@ -76,7 +76,7 @@ La page `/admin/ca` liste les CA et en crée un nouveau (numéro suivant, compos
 
 ### Newsletter
 
-`POST /api/newsletter` enregistre l'adresse dans `newsletter_inscriptions` (une adresse déjà inscrite est ignorée). Une fois par jour, Vercel Cron appelle `GET /api/cron/export-newsletter` (Bearer `CRON_SECRET`) : `src/lib/export-newsletter-brevo.ts` envoie à Brevo les lignes non encore exportées, les ajoute à la liste `BREVO_LIST_ID`, puis renseigne `brevo_exported_at`. Une ligne en échec est retentée au passage suivant.
+`POST /api/newsletter` enregistre l'adresse dans `newsletter_inscriptions` (une adresse déjà inscrite est ignorée). Tous les membres y sont aussi inscrits (`src/lib/newsletter-membres.ts`), après chaque synchronisation HelloAsso et avant chaque export ; une personne désinscrite dans Brevo n'est pas réabonnée. Une fois par jour, Vercel Cron appelle `GET /api/cron/export-newsletter` (Bearer `CRON_SECRET`) : `src/lib/export-newsletter-brevo.ts` envoie à Brevo les lignes non encore exportées, les ajoute à la liste `BREVO_LIST_ID`, puis renseigne `brevo_exported_at`. Une ligne en échec est retentée au passage suivant.
 
 La page `/admin/newsletter` liste les inscriptions avec leur état d'export et permet de lancer le même export à la demande (`POST /api/admin/export-newsletter`, réservé aux admins). Un export traite au plus 500 adresses.
 
